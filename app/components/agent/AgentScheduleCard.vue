@@ -8,7 +8,7 @@
 // 晚班時段以 textColor 還原(綠 15:00–19:30 / 橘 16:00–21:30 / 預設 17:30–21:30),
 // textColor 為 #ff0000 / #1155cc 時額外標出「代班 / 換班」與原班探員名字,
 // 避免使用者看不出該日是代班或不同時段晚班。
-import type { AgentScheduleItem } from '~~/app/composables/useAgent';
+import type { AgentScheduleItem } from '~~/shared/types';
 import {
   getNightShiftIconColor,
   getNightShiftTime,
@@ -79,13 +79,28 @@ function parseShift(
   };
 }
 
-const { schedule } = defineProps<{
+const { schedule, isLast = false } = defineProps<{
   schedule: AgentScheduleItem;
+  /**
+   * 這一列是「上一次出勤」（過去的日子）而不是近期排班。
+   * 會多一個標記、底色退一階，並拿掉「當日全體」連結 —— /shifts 只列今天之後的
+   * 日子，過去的日期連過去找不到那一天。
+   */
+  isLast?: boolean;
 }>();
 
 const today = computed(() => isToday(schedule.date.iso));
 const parsed = computed(() => parseDateLabel(schedule.date.datetime));
 const weekday = computed(() => getWeekdayLabel(schedule.date.iso));
+
+// 日期標籤不帶年份。近期排班從上下文就知道是哪一年；上一次出勤可能是很久以前
+// （卒業的探員尤其如此），不在今年時補上年份，免得去年的「12月20日」讀起來像上個月。
+const dateLabel = computed(() => {
+  const year = schedule.date.iso.slice(0, 4);
+  if (!isLast || year === String(getCurrentYear())) return schedule.date.datetime;
+
+  return `${year}年${schedule.date.datetime}`;
+});
 
 const dayShiftMetas = computed(() =>
   schedule.dayShifts.map((shift) => parseShift(shift, 'day'))
@@ -98,15 +113,18 @@ const nightShiftMetas = computed(() =>
 <template>
   <li
     class="grid items-center gap-4 border-b border-rule-2 px-5 py-4 last:border-b-0 max-[920px]:grid-cols-1 max-[920px]:gap-2 sm:grid-cols-[220px_1fr_auto] sm:gap-5"
-    :class="{ 'bg-shu-soft': today }"
+    :class="{ 'bg-shu-soft': today, 'bg-paper-2': isLast }"
     data-testid="agent-schedule-row"
     :data-today="today"
+    :data-last="isLast"
   >
-    <div class="flex items-center gap-2.5">
+    <!-- flex-wrap：補了年份的日期加上標記會超過這一欄的寬度，讓標記自己換行 -->
+    <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
       <span
-        class="mono tnum text-fs-18 text-ink"
+        class="mono tnum text-fs-18"
+        :class="isLast ? 'text-ink-soft' : 'text-ink'"
         data-testid="agent-schedule-date"
-      >{{ schedule.date.datetime }}</span>
+      >{{ dateLabel }}</span>
       <span
         v-if="parsed"
         class="serif text-fs-15 text-ink-soft"
@@ -117,6 +135,11 @@ const nightShiftMetas = computed(() =>
         class="stamp-label text-shu"
         data-testid="agent-schedule-today"
       >TODAY</span>
+      <span
+        v-if="isLast"
+        class="stamp-label"
+        data-testid="agent-schedule-last"
+      >上次出勤</span>
     </div>
 
     <div class="flex flex-col gap-1.5" data-testid="agent-schedule-badges">
@@ -200,6 +223,7 @@ const nightShiftMetas = computed(() =>
     </div>
 
     <NuxtLink
+      v-if="!isLast"
       :to="`/shifts?date=${schedule.date.iso}`"
       class="text-fs-13 text-ink-soft transition-colors hover:text-shu"
       data-testid="agent-schedule-link"

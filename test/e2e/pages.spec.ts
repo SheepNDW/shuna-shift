@@ -2,6 +2,8 @@ import { expect, test } from '@nuxt/test-utils/playwright';
 import {
   FILTER_AGENT,
   FUTURE_OFFSETS,
+  HISTORY_ONLY_AGENT,
+  REGULAR_AGENT,
   SCROLL_TARGET_OFFSET,
   TODAY_AGENTS,
   addDays,
@@ -20,6 +22,12 @@ const today = taipeiTodayIso();
 const futureIsos = FUTURE_OFFSETS.map((offset) => addDays(today, offset));
 
 const cardId = (iso: string): string => `schedule-${iso}`;
+
+/** 頁面上的日期寫法（`2026-03-05` → `3月5日`）。自己算一份，不借被測的程式 */
+function dateLabel(iso: string): string {
+  const [, month, day] = iso.split('-');
+  return `${Number(month)}月${Number(day)}日`;
+}
 
 test('首頁顯示今天當班的探員', async ({ page, goto }) => {
   await goto('/', { waitUntil: 'hydration' });
@@ -93,6 +101,34 @@ test('存在的探員頁回 200，而且顯示那位探員的名字', async ({ p
 
   expect(response?.status()).toBe(200);
   await expect(page.getByTestId('agent-profile-name')).toContainText('景子');
+});
+
+/**
+ * 這兩條把「統計 API 算出上一次出勤 → 探員頁畫出來」整段串起來，是唯一同時跑到
+ * server 與頁面的地方。日期用 toContainText：上一次出勤落在去年時頁面會補上年份
+ * （一月初跑測試就會遇到），月日的部分仍然對得上。
+ */
+test('探員頁的近期排班最前面是上一次出勤，接著才是今天', async ({ page, goto }) => {
+  await goto(`/agents/${REGULAR_AGENT.id}`, { waitUntil: 'hydration' });
+  const rows = page.getByTestId('agent-schedule-row');
+
+  await expect(rows.first()).toHaveAttribute('data-last', 'true');
+  await expect(rows.first().getByTestId('agent-schedule-date')).toContainText(
+    dateLabel(addDays(today, REGULAR_AGENT.lastShiftOffset)),
+  );
+  await expect(rows.nth(1)).toHaveAttribute('data-today', 'true');
+});
+
+test('近期沒有班的探員，個人頁仍顯示歷史班表裡的上一次出勤', async ({ page, goto }) => {
+  await goto(`/agents/${HISTORY_ONLY_AGENT.id}`, { waitUntil: 'hydration' });
+  const rows = page.getByTestId('agent-schedule-row');
+
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toHaveAttribute('data-last', 'true');
+  await expect(rows.first().getByTestId('agent-schedule-date')).toContainText(
+    dateLabel(addDays(today, HISTORY_ONLY_AGENT.lastShiftOffset)),
+  );
+  await expect(page.getByTestId('agent-schedule-empty')).toBeVisible();
 });
 
 test('不存在的探員頁回 404', async ({ page }) => {
