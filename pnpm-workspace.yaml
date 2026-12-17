@@ -4,7 +4,7 @@
 
 # nitropack 是 transitive dependency，pin 的理由見 CLAUDE.md〈API 快取〉。
 overrides:
-  nitropack: 2.13.6
+  nitropack: 2.14.0
 
 # 預設一律不放行；只有「不跑 build script 就會壞」的才設 true。
 allowBuilds:
