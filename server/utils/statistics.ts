@@ -1,8 +1,9 @@
 import { AGENTS, normalizeAgentName } from '~~/shared/constant';
-import type { Agent, AgentStatistics, ShiftSchedule } from '~~/shared/types';
+import type { Agent, AgentScheduleItem, AgentStatistics, ShiftSchedule } from '~~/shared/types';
 import { parseAgentCell } from '~~/shared/utils/agent-name';
+import { keepWorkedShifts, pickAgentShifts, resolveAgentId } from '~~/shared/utils/agent-schedule';
 import { isLeaveColor } from '~~/shared/utils/colors';
-import { addMonthsToIso, getTodayIso, isoToDateLabel } from '~~/shared/utils/date';
+import { addMonthsToIso, getTodayIso, isIsoDate, isoToDateLabel } from '~~/shared/utils/date';
 
 /**
  * 從 AGENTS 常數中找到對應的 Agent 資料。
@@ -179,6 +180,54 @@ export function calculateAgentStatistics(schedules: ShiftSchedule[]): AgentStati
       b.dayCount - a.dayCount ||
       a.name.localeCompare(b.name),
   );
+}
+
+/**
+ * 找出各探員的上一次出勤：`beforeIso` 之前、最近一個實際有上班的日子。
+ *
+ * 掃的是傳進來的全部班表，不套近三個月的視窗 —— 久未排班的探員正是最需要這筆
+ * 資料的人。
+ *
+ * 不假設輸入照日期排序：呼叫端把歷史與當期兩張表直接接在一起，兩張表可能重疊，
+ * 列也可能被貼錯位置。逐筆比 ISO 取最大值，順序就不影響結果。
+ *
+ * @param schedules - 班表資料（歷史 + 當期）
+ * @param beforeIso - 界線（不含）。傳台北的今天，今天與之後的班就不會被算成「上一次」
+ * @returns 以探員 id 為鍵；界線之前沒有出勤紀錄的探員不會出現
+ */
+export function findLastShifts(
+  schedules: ShiftSchedule[],
+  beforeIso: string,
+): Record<string, AgentScheduleItem> {
+  // 界線若是顯示標籤，字串比較會整個失準（'2026-08-15' < '7月30日'），未來的班
+  // 全部被當成已發生。寧可這次不算，也不要回一份看起來正常的錯資料。
+  if (!isIsoDate(beforeIso)) {
+    console.warn(`[statistics] "${beforeIso}" 不是合法的 ISO 日期，本次不計算上一次出勤`);
+    return {};
+  }
+
+  const latestByAgent = new Map<string, AgentScheduleItem>();
+
+  for (const schedule of schedules) {
+    if (!schedule.date.iso || schedule.date.iso >= beforeIso) continue;
+
+    const agentIds = new Set(
+      [...schedule.day, ...schedule.night]
+        .map((cell) => resolveAgentId(cell.name))
+        .filter((agentId) => agentId !== null),
+    );
+
+    for (const agentId of agentIds) {
+      const known = latestByAgent.get(agentId);
+      if (known && known.date.iso >= schedule.date.iso) continue;
+
+      const shifts = pickAgentShifts(schedule, agentId);
+      const worked = shifts && keepWorkedShifts(shifts);
+      if (worked) latestByAgent.set(agentId, worked);
+    }
+  }
+
+  return Object.fromEntries(latestByAgent);
 }
 
 /**

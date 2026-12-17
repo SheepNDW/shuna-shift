@@ -5,6 +5,7 @@ import {
   calculateAgentStatistics,
   filterRecentMonths,
   findAgentByName,
+  findLastShifts,
   getDateRange,
   getLastScheduleIso,
   resolveStatisticsEndIso,
@@ -469,6 +470,136 @@ describe('未來排班不計入出勤統計', () => {
 
   it('dateRange.to 不應超過今天', () => {
     expect(getDateRange(recent).to).toBe('7月30日');
+  });
+});
+
+describe('findLastShifts', () => {
+  const TODAY_ISO = '2026-07-30';
+  /** 班表上「原本有排、當天臨時不出勤」的灰字 */
+  const LEAVE_GRAY = '#999999';
+
+  it('回傳每位探員在今天之前最近一次出勤的日子', () => {
+    const schedules = [
+      scheduleAt('2026-07-10', named('泠泠', '景子')),
+      scheduleAt('2026-07-20', named('泠泠'), named('Luna')),
+    ];
+
+    const result = findLastShifts(schedules, TODAY_ISO);
+
+    expect(result.rin?.date.iso).toBe('2026-07-20');
+    expect(result.keiko?.date.iso).toBe('2026-07-10');
+    expect(result.luna?.date.iso).toBe('2026-07-20');
+  });
+
+  it('每一筆只帶那位探員自己的班次', () => {
+    const schedule = scheduleAt('2026-07-20', named('泠泠', '景子'), named('Luna', '泠泠'));
+
+    const result = findLastShifts([schedule], TODAY_ISO);
+
+    expect(result.rin).toEqual({
+      date: schedule.date,
+      dayShifts: named('泠泠'),
+      nightShifts: named('泠泠'),
+    });
+    expect(result.luna).toEqual({
+      date: schedule.date,
+      dayShifts: [],
+      nightShifts: named('Luna'),
+    });
+  });
+
+  // 今天的班會出現在個人頁的近期排班裡；算進來的話同一天會被列兩次
+  it('今天與未來的班不算「上一次」', () => {
+    const schedules = [
+      scheduleAt('2026-07-20', named('泠泠')),
+      scheduleAt('2026-07-30', named('泠泠')), // 今天
+      scheduleAt('2026-08-15', named('泠泠')), // 未來
+    ];
+
+    expect(findLastShifts(schedules, TODAY_ISO).rin?.date.iso).toBe('2026-07-20');
+  });
+
+  it('只排了今天之後的班的探員不會出現', () => {
+    const schedules = [scheduleAt('2026-07-30', named('泠泠'))];
+
+    expect(findLastShifts(schedules, TODAY_ISO)).toEqual({});
+  });
+
+  // 與統計同一個定義：灰字是「原本有排、當天沒來」，不算出勤
+  it('灰字的日子不算出勤，往前找到真的有上班的那一天', () => {
+    const schedules = [
+      scheduleAt('2026-07-10', named('泠泠')),
+      scheduleAt('2026-07-20', [{ name: '泠泠', textColor: LEAVE_GRAY }]),
+    ];
+
+    expect(findLastShifts(schedules, TODAY_ISO).rin?.date.iso).toBe('2026-07-10');
+  });
+
+  it('同一天早班出勤、晚班灰字時，只帶出早班', () => {
+    const schedules = [
+      scheduleAt('2026-07-20', named('泠泠'), [{ name: '泠泠', textColor: LEAVE_GRAY }]),
+    ];
+
+    const result = findLastShifts(schedules, TODAY_ISO);
+
+    expect(result.rin?.dayShifts).toEqual(named('泠泠'));
+    expect(result.rin?.nightShifts).toEqual([]);
+  });
+
+  // 久未排班的探員正是最需要這筆資料的人，不能跟著統計的近三個月視窗一起被切掉
+  it('不受近三個月視窗限制', () => {
+    const schedules = [scheduleAt('2026-01-05', named('泠泠'))];
+
+    expect(findLastShifts(schedules, TODAY_ISO).rin?.date.iso).toBe('2026-01-05');
+  });
+
+  // 歷史與當期兩張表是直接接在一起的，沒有保證整體照日期排序，也可能重疊
+  it('資料沒照日期排序時仍取最近的一天', () => {
+    const schedules = [
+      scheduleAt('2026-07-20', named('泠泠')),
+      scheduleAt('2026-07-10', named('泠泠')),
+      scheduleAt('2026-07-15', named('泠泠')),
+    ];
+
+    expect(findLastShifts(schedules, TODAY_ISO).rin?.date.iso).toBe('2026-07-20');
+  });
+
+  it('代班算在當班者身上，不算在被代的人身上', () => {
+    const schedules = [
+      scheduleAt('2026-07-10', named('泠泠')),
+      scheduleAt('2026-07-20', [], [{ name: '小楓(泠泠)', textColor: '#ff0000' }]),
+    ];
+
+    const result = findLastShifts(schedules, TODAY_ISO);
+
+    expect(result.mepuru?.date.iso).toBe('2026-07-20');
+    expect(result.rin?.date.iso).toBe('2026-07-10');
+  });
+
+  it('認不出來的名字略過，不影響其他探員', () => {
+    const schedules = [scheduleAt('2026-07-20', named('不存在的人', '泠泠'))];
+
+    expect(Object.keys(findLastShifts(schedules, TODAY_ISO))).toEqual(['rin']);
+  });
+
+  it('空資料時回傳空物件', () => {
+    expect(findLastShifts([], TODAY_ISO)).toEqual({});
+  });
+
+  // 空字串在字串比較下小於任何日期，不擋的話會被當成「很久以前的出勤」
+  it('沒有日期的列（iso 為空）略過', () => {
+    const schedules = [scheduleAt('', named('泠泠'))];
+
+    expect(findLastShifts(schedules, TODAY_ISO)).toEqual({});
+  });
+
+  // 字串比較下 '2026-08-15' < '7月30日'，界線若是顯示標籤，未來的班會全部被當成已發生
+  it('界線不是合法 ISO 時回傳空物件，而非把未來的班當成出勤', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const schedules = [scheduleAt('2026-08-15', named('泠泠'))];
+
+    expect(findLastShifts(schedules, '7月30日')).toEqual({});
+    expect(warn).toHaveBeenCalledOnce();
   });
 });
 

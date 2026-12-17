@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent } from 'vue';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import AgentScheduleCard from '../../AgentScheduleCard.vue';
-import type { AgentScheduleItem } from '~~/app/composables/useAgent';
+import type { AgentScheduleItem } from '~~/shared/types';
 
 const NuxtLinkStub = defineComponent({
   inheritAttrs: false,
@@ -349,6 +349,85 @@ describe('AgentScheduleCard', () => {
       const leaveNight = wrapper.get('[data-testid="agent-schedule-leave-night"]');
       expect(leaveDay.text()).toContain('今日不出勤');
       expect(leaveNight.text()).toContain('今日不出勤');
+    });
+  });
+
+  // 系統時間是 2024-10-12（見最上面的 beforeEach）
+  describe('上一次出勤（isLast）', () => {
+    const itemAt = (iso: string, datetime: string): AgentScheduleItem =>
+      makeItem({ date: { iso, datetime, backgroundColor: '', description: '' } });
+
+    it('顯示「上次出勤」標記並標 data-last=true', async () => {
+      const wrapper = await mountSuspended(AgentScheduleCard, {
+        props: { schedule: itemAt('2024-10-05', '10月5日'), isLast: true },
+        global: { stubs },
+      });
+
+      expect(wrapper.get('[data-testid="agent-schedule-row"]').attributes('data-last')).toBe(
+        'true'
+      );
+      expect(wrapper.get('[data-testid="agent-schedule-last"]').text()).toContain('上次出勤');
+    });
+
+    it('一般列不顯示標記，data-last=false', async () => {
+      const wrapper = await mountSuspended(AgentScheduleCard, {
+        props: { schedule: itemAt('2024-10-15', '10月15日') },
+        global: { stubs },
+      });
+
+      expect(wrapper.get('[data-testid="agent-schedule-row"]').attributes('data-last')).toBe(
+        'false'
+      );
+      expect(wrapper.find('[data-testid="agent-schedule-last"]').exists()).toBe(false);
+    });
+
+    // /shifts 只列今天之後的日子，過去的日期連過去找不到那一天
+    it('不渲染「當日全體」連結', async () => {
+      const wrapper = await mountSuspended(AgentScheduleCard, {
+        props: { schedule: itemAt('2024-10-05', '10月5日'), isLast: true },
+        global: { stubs },
+      });
+
+      expect(wrapper.find('[data-testid="agent-schedule-link"]').exists()).toBe(false);
+    });
+
+    it('一般列保留「當日全體」連結', async () => {
+      const wrapper = await mountSuspended(AgentScheduleCard, {
+        props: { schedule: itemAt('2024-10-15', '10月15日') },
+        global: { stubs },
+      });
+
+      expect(wrapper.find('[data-testid="agent-schedule-link"]').exists()).toBe(true);
+    });
+
+    // 日期標籤不帶年份。上一次出勤可能是很久以前（卒業的探員尤其如此），
+    // 去年的「12月20日」不補年份的話，讀起來像是上個月
+    it('日期不在今年時補上年份', async () => {
+      const wrapper = await mountSuspended(AgentScheduleCard, {
+        props: { schedule: itemAt('2023-12-20', '12月20日'), isLast: true },
+        global: { stubs },
+      });
+
+      expect(wrapper.get('[data-testid="agent-schedule-date"]').text()).toBe('2023年12月20日');
+    });
+
+    it('日期在今年時不補年份', async () => {
+      const wrapper = await mountSuspended(AgentScheduleCard, {
+        props: { schedule: itemAt('2024-10-05', '10月5日'), isLast: true },
+        global: { stubs },
+      });
+
+      expect(wrapper.get('[data-testid="agent-schedule-date"]').text()).toBe('10月5日');
+    });
+
+    // 近期排班跨到明年一月時，從上下文就看得出是明年，維持原本的寫法
+    it('一般列跨年也不補年份', async () => {
+      const wrapper = await mountSuspended(AgentScheduleCard, {
+        props: { schedule: itemAt('2025-01-05', '1月5日') },
+        global: { stubs },
+      });
+
+      expect(wrapper.get('[data-testid="agent-schedule-date"]').text()).toBe('1月5日');
     });
   });
 });

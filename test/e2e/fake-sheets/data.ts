@@ -50,6 +50,18 @@ export const TODAY_AGENTS = {
 /** 篩選測試用的探員：只在部分日子有班 */
 export const FILTER_AGENT = '芽';
 
+/**
+ * 個人頁測試用的探員：今天有班，上一次出勤是兩天前（早班每兩天輪到一次）。
+ * 兩天前那一列還留在當期班表裡。
+ */
+export const REGULAR_AGENT = { id: 'keiko', name: '景子', lastShiftOffset: -2 } as const;
+
+/**
+ * 只在歷史班表出現過一次的探員：近期沒有班，個人頁的上一次出勤只能從歷史班表來。
+ * `lastShiftOffset` 要比 `FIRST_CURRENT_OFFSET` 更早，才不會落進當期班表。
+ */
+export const HISTORY_ONLY_AGENT = { id: 'akari', name: '明里', lastShiftOffset: -10 } as const;
+
 const mod = (value: number, divisor: number): number => ((value % divisor) + divisor) % divisor;
 
 /** 篩選用的探員那天有沒有班：每四天輪到一次晚班 */
@@ -64,8 +76,13 @@ interface Roster {
 
 /** 某一天的當班名單，用班表實際的寫法：正職探員寫 emoji，其餘寫名字 */
 function rosterFor(offset: number): Roster {
-  const day = mod(offset, 2) === 0 ? ['🐷', '景子'] : ['🥨', '和実'];
-  const night = hasFilterAgent(offset) ? ['🌙', '小楓', FILTER_AGENT] : ['🌙', '小楓'];
+  const day = mod(offset, 2) === 0 ? ['🐷', REGULAR_AGENT.name] : ['🥨', '和実'];
+  const night = [
+    '🌙',
+    '小楓',
+    ...(hasFilterAgent(offset) ? [FILTER_AGENT] : []),
+    ...(offset === HISTORY_ONLY_AGENT.lastShiftOffset ? [HISTORY_ONLY_AGENT.name] : []),
+  ];
 
   return { day, night };
 }

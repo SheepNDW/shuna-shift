@@ -2,6 +2,8 @@
 const route = useRoute();
 const agentId = computed(() => route.params.id as string);
 
+// agentSchedules 是當期班表裡這位探員的每一天，可能含還沒被清掉的過去幾天；
+// 畫面用的是下面的 scheduleView
 const { agentInfo, agentSchedules, hasError: hasScheduleError } = await useAgent(agentId.value);
 
 // 無效 agentId 直接 404;若改用 navigateTo + 繼續跑後續 setup,useStatistics / useHead
@@ -24,9 +26,22 @@ if (!agentInfo.value) {
 // 近三個月日 / 夜 / 總統計:從 /api/statistics 取得後 find by agentId
 const {
   statistics,
+  lastShifts,
   hasError: hasStatisticsError,
   isPending: isStatisticsPending,
 } = await useStatistics();
+
+// 近期排班區塊要畫的內容：上一次出勤 + 今天之後的班。
+//
+// 上一次出勤查不到時（統計失敗、還在載、或真的沒出勤過）就只是少那一列，不另外給
+// 錯誤狀態：它是補充資訊，少了它，下面列出的近期排班仍然是對的。
+const scheduleView = computed(() =>
+  buildAgentScheduleView(
+    agentSchedules.value,
+    lastShifts.value[agentId.value] ?? null,
+    getTodayIso()
+  )
+);
 
 // 失敗或還在 pending 時回傳 null,AgentProfile 會渲染「—」骨架;
 // 避免把「fetch 失敗 / timeout / invalid payload」偽裝成「真的零班」。
@@ -81,29 +96,39 @@ useSeo({
           data-testid="agent-schedule-error"
         />
 
-        <EmptyState
-          v-else-if="agentSchedules.length === 0"
-          kanji="空"
-          title="近期無排班"
-          subtitle="這段期間沒有安排到班次。"
-          data-testid="agent-schedule-empty"
-        >
-          <template #action>
-            <NuxtLink to="/shifts" class="btn ghost">查看完整班表 →</NuxtLink>
-          </template>
-        </EmptyState>
+        <template v-else>
+          <!-- 上一次出勤排最前面，整份清單由上到下就是時間順序 -->
+          <ul
+            v-if="scheduleView.lastShift || scheduleView.upcoming.length > 0"
+            class="overflow-hidden rounded-lg border border-rule bg-surface"
+            data-testid="agent-schedule-list"
+          >
+            <AgentScheduleCard
+              v-if="scheduleView.lastShift"
+              :schedule="scheduleView.lastShift"
+              is-last
+            />
+            <AgentScheduleCard
+              v-for="(schedule, index) in scheduleView.upcoming"
+              :key="index"
+              :schedule="schedule"
+            />
+          </ul>
 
-        <ul
-          v-else
-          class="overflow-hidden rounded-lg border border-rule bg-surface"
-          data-testid="agent-schedule-list"
-        >
-          <AgentScheduleCard
-            v-for="(schedule, index) in agentSchedules"
-            :key="index"
-            :schedule="schedule"
-          />
-        </ul>
+          <!-- 與上面的清單不互斥：久未排班的探員會同時看到「上次出勤」與「近期無排班」 -->
+          <EmptyState
+            v-if="scheduleView.upcoming.length === 0"
+            :class="{ 'mt-4': scheduleView.lastShift }"
+            kanji="空"
+            title="近期無排班"
+            subtitle="這段期間沒有安排到班次。"
+            data-testid="agent-schedule-empty"
+          >
+            <template #action>
+              <NuxtLink to="/shifts" class="btn ghost">查看完整班表 →</NuxtLink>
+            </template>
+          </EmptyState>
+        </template>
       </section>
     </template>
   </UContainer>

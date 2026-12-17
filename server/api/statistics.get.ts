@@ -6,9 +6,11 @@ import { formatErrorForLog } from '../utils/log';
 import {
   calculateAgentStatistics,
   filterRecentMonths,
+  findLastShifts,
   getDateRange,
   resolveStatisticsEndIso,
 } from '../utils/statistics';
+import { getTodayIso } from '~~/shared/utils/date';
 
 /** 當期班表 sheet 名稱 */
 const CURRENT_SHEET_TITLE = '每日班表';
@@ -42,9 +44,13 @@ export default defineCdnCachedEventHandler(
       // 合併班表資料（歷史資料在前，當前資料在後）
       const allSchedules = [...historySchedules, ...currentSchedules];
 
+      // 「今天」只讀一次：統計視窗與上一次出勤要用同一個今天，請求剛好跨過台北
+      // 午夜時才不會一個算到昨天、一個算到今天
+      const todayIso = getTodayIso();
+
       // 統計基準取 min(今天, 資料最後一筆) —— 當期班表已排到月底以後，
       // 直接用最後一筆會把未來班次算成出勤（見 resolveStatisticsEndIso 註解）
-      const endIso = resolveStatisticsEndIso(allSchedules);
+      const endIso = resolveStatisticsEndIso(allSchedules, todayIso);
 
       // 截取近三個月「已發生」的資料
       const recentSchedules = filterRecentMonths(allSchedules, 3, endIso);
@@ -55,8 +61,13 @@ export default defineCdnCachedEventHandler(
       // 取得實際資料的日期範圍
       const dateRange = getDateRange(recentSchedules);
 
+      // 各探員的上一次出勤。吃全部班表而非 recentSchedules：超過三個月沒排班的
+      // 探員也要查得到（見 findLastShifts 註解）
+      const lastShifts = findLastShifts(allSchedules, todayIso);
+
       return {
         statistics,
+        lastShifts,
         metadata: {
           lastUpdated: new Date().toISOString(),
           dateRange,

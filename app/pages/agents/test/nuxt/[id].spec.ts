@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime';
+import type { VueWrapper } from '@vue/test-utils';
 import AgentDetailPage from '~/pages/agents/[id].vue';
 import { AGENTS } from '~~/shared/constant';
-import type { ShiftSchedule } from '~~/shared/types';
+import type { AgentScheduleItem } from '~~/shared/types';
+import { isoToDateLabel } from '~~/shared/utils/date';
 
 /**
  * 這頁是 SSR，且「無排班」與「班表沒拿到」原本渲染成同一個空狀態 —— Sheets 掛掉時
@@ -19,13 +21,24 @@ mockNuxtImport('useStatistics', () => useStatisticsMock);
 
 const rin = AGENTS.get('泠泠');
 
-const scheduleItem = () => ({
-  date: { iso: '2024-10-30', datetime: '10月30日', backgroundColor: '', description: '' },
+/** 測試裡的「今天」。這頁會把班次分成今天以前／以後，所以時間要固定 */
+const TODAY = '2024-10-30';
+
+const itemAt = (iso: string): AgentScheduleItem => ({
+  date: { iso, datetime: isoToDateLabel(iso), backgroundColor: '', description: '' },
   dayShifts: [{ name: '泠泠', textColor: '' }],
-  nightShifts: [] as ShiftSchedule['day'],
+  nightShifts: [],
 });
 
-function stubPage({ schedules = [] as ReturnType<typeof scheduleItem>[], hasError = false } = {}) {
+interface PageStub {
+  /** 當期班表裡這位探員的班 */
+  schedules?: AgentScheduleItem[];
+  /** 統計 API 給的上一次出勤 */
+  lastShift?: AgentScheduleItem | null;
+  hasError?: boolean;
+}
+
+function stubPage({ schedules = [], lastShift = null, hasError = false }: PageStub = {}) {
   useRouteMock.mockReturnValue({ params: { id: 'rin' }, query: {} });
   useAgentMock.mockResolvedValue({
     agentInfo: ref(rin),
@@ -34,6 +47,7 @@ function stubPage({ schedules = [] as ReturnType<typeof scheduleItem>[], hasErro
   });
   useStatisticsMock.mockResolvedValue({
     statistics: ref([]),
+    lastShifts: ref(lastShift ? { rin: lastShift } : {}),
     dateRange: ref({ from: '', to: '' }),
     hasError: ref(false),
     isPending: ref(false),
@@ -43,7 +57,12 @@ function stubPage({ schedules = [] as ReturnType<typeof scheduleItem>[], hasErro
 describe('/agents/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // 絕對時刻（台北正午）；本地建構式會跟著 runner 時區漂移，見 app/utils/date.ts
+    vi.setSystemTime(new Date(`${TODAY}T12:00:00+08:00`));
     stubPage();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   /**
@@ -66,7 +85,7 @@ describe('/agents/[id]', () => {
   });
 
   it('有排班時顯示班次清單', async () => {
-    stubPage({ schedules: [scheduleItem()] });
+    stubPage({ schedules: [itemAt(TODAY)] });
 
     const wrapper = await mountSuspended(AgentDetailPage);
 
@@ -82,6 +101,7 @@ describe('/agents/[id]', () => {
 
     expect(wrapper.find('[data-testid="agent-schedule-empty"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('近期無排班');
+    expect(wrapper.find('[data-testid="agent-schedule-list"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="agent-schedule-error"]').exists()).toBe(false);
   });
 
@@ -95,5 +115,74 @@ describe('/agents/[id]', () => {
     expect(wrapper.text()).toContain('無法載入班表');
     expect(wrapper.find('[data-testid="agent-schedule-empty"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain('近期無排班');
+  });
+
+  /**
+   * 上一次出勤的來源、取捨規則由 `buildAgentScheduleView` 的測試負責；這裡只釘
+   * 「頁面有把統計 API 的資料接進來、畫在對的位置」。
+   */
+  describe('上一次出勤', () => {
+    const rowsOf = (wrapper: VueWrapper) =>
+      wrapper.findAll('[data-testid="agent-schedule-row"]').map((row) => ({
+        date: row.get('[data-testid="agent-schedule-date"]').text(),
+        isLast: row.attributes('data-last'),
+      }));
+
+    it('排在清單最前面，後面接今天之後的班', async () => {
+      stubPage({
+        schedules: [itemAt('2024-10-30'), itemAt('2024-11-02')],
+        lastShift: itemAt('2024-10-20'),
+      });
+
+      const wrapper = await mountSuspended(AgentDetailPage);
+
+      expect(rowsOf(wrapper)).toEqual([
+        { date: '10月20日', isLast: 'true' },
+        { date: '10月30日', isLast: 'false' },
+        { date: '11月2日', isLast: 'false' },
+      ]);
+    });
+
+    it('查不到上一次出勤時，清單只有今天之後的班', async () => {
+      stubPage({ schedules: [itemAt('2024-10-30')], lastShift: null });
+
+      const wrapper = await mountSuspended(AgentDetailPage);
+
+      expect(rowsOf(wrapper)).toEqual([{ date: '10月30日', isLast: 'false' }]);
+    });
+
+    // 當期班表不會每天清；留著的過去日子不該再被當成「近期排班」列出來
+    it('當期班表還留著的過去日子只取最近一天當上一次出勤', async () => {
+      stubPage({
+        schedules: [itemAt('2024-10-28'), itemAt('2024-10-29'), itemAt('2024-10-30')],
+      });
+
+      const wrapper = await mountSuspended(AgentDetailPage);
+
+      expect(rowsOf(wrapper)).toEqual([
+        { date: '10月29日', isLast: 'true' },
+        { date: '10月30日', isLast: 'false' },
+      ]);
+    });
+
+    // 久未排班的探員：上一次出勤與「近期無排班」要同時看得到
+    it('沒有近期排班時，上一次出勤與「近期無排班」一起顯示', async () => {
+      stubPage({ schedules: [], lastShift: itemAt('2024-10-20') });
+
+      const wrapper = await mountSuspended(AgentDetailPage);
+
+      expect(rowsOf(wrapper)).toEqual([{ date: '10月20日', isLast: 'true' }]);
+      expect(wrapper.find('[data-testid="agent-schedule-empty"]').exists()).toBe(true);
+    });
+
+    // 少了當期班表那一半，統計給的上一次出勤可能已經不是最近的一次；整塊只給錯誤狀態
+    it('班表載入失敗時不顯示上一次出勤', async () => {
+      stubPage({ schedules: [], lastShift: itemAt('2024-10-20'), hasError: true });
+
+      const wrapper = await mountSuspended(AgentDetailPage);
+
+      expect(wrapper.find('[data-testid="agent-schedule-error"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="agent-schedule-row"]').exists()).toBe(false);
+    });
   });
 });

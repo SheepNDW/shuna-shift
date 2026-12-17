@@ -70,6 +70,17 @@ export interface ShiftSchedule {
 }
 
 /**
+ * 單一探員在某一天的班次：一筆 `ShiftSchedule` 只留下這位探員自己的儲存格。
+ * 探員頁的每一列排班、以及統計 API 回傳的「上一次出勤」都是這個形狀。
+ */
+export interface AgentScheduleItem {
+  /** 原封不動沿用班表的日期欄位（含作為事實來源的 `iso`） */
+  date: ShiftSchedule['date'];
+  dayShifts: ShiftSchedule['day'];
+  nightShifts: ShiftSchedule['night'];
+}
+
+/**
  * 一個可跳轉的日期：`iso` 作為識別與比較依據，`label` 僅用於顯示。
  * 用於 `/shifts` 的日期快速跳轉（`shifts.vue` → `FilterBar`）。
  */
@@ -159,6 +170,14 @@ export interface AgentStatistics {
 /** 統計 API 回應 */
 export interface StatisticsResponse {
   statistics: AgentStatistics[];
+  /**
+   * 各探員的上一次出勤，以探員 id 為鍵；從沒出勤過的探員不會有這個鍵。
+   *
+   * 「上一次」指 server 算這份回應當下的今天以前。回應最多被快取 6 小時，跨過
+   * 午夜後會少掉剛過去的那一天，所以探員頁還會拿當期班表再補一次
+   * （見 `buildAgentScheduleView`）。
+   */
+  lastShifts: Record<string, AgentScheduleItem>;
   metadata: {
     lastUpdated: string;
     dateRange: {
