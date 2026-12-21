@@ -21,6 +21,7 @@ const agent = (overrides: Partial<AgentStatistics> = {}): AgentStatistics => ({
 
 interface FetchStub {
   statistics?: AgentStatistics[];
+  lastShifts?: StatisticsResponse['lastShifts'];
   dateRange?: { from: string; to: string };
   error?: Error | null;
   status?: string;
@@ -28,6 +29,7 @@ interface FetchStub {
 
 function stubFetch({
   statistics = [],
+  lastShifts = {},
   dateRange = { from: '', to: '' },
   error = null,
   status = 'success',
@@ -35,6 +37,7 @@ function stubFetch({
   const state = {
     data: ref<StatisticsResponse>({
       statistics,
+      lastShifts,
       metadata: { lastUpdated: '2024-10-28T04:30:00.000Z', dateRange, totalSchedules: 0 },
     }),
     error: ref<Error | null>(error),
@@ -83,6 +86,41 @@ describe('useStatistics', () => {
     const { statistics } = await useStatistics();
 
     expect(statistics.value).toEqual([]);
+  });
+
+  it('應該回傳各探員的上一次出勤', async () => {
+    const lastShift = {
+      date: { iso: '2024-10-20', datetime: '10月20日', backgroundColor: '', description: '' },
+      dayShifts: [{ name: '泠泠', textColor: '' }],
+      nightShifts: [],
+    };
+    stubFetch({ lastShifts: { rin: lastShift } });
+
+    const { lastShifts } = await useStatistics();
+
+    expect(lastShifts.value).toEqual({ rin: lastShift });
+  });
+
+  // 改版前抓到的回應沒有這一欄；探員頁直接拿探員 id 查它，undefined 會讓整頁炸掉
+  it('回應沒有 lastShifts 欄位時退回空物件', async () => {
+    const state = stubFetch();
+    state.data.value = {
+      statistics: [],
+      metadata: state.data.value.metadata,
+    } as unknown as StatisticsResponse;
+
+    const { lastShifts } = await useStatistics();
+
+    expect(lastShifts.value).toEqual({});
+  });
+
+  // 探員頁會直接拿探員 id 去查這個物件；預設值缺這一欄的話，還沒載到時就會炸
+  it('還沒載到時的預設值要帶空的 lastShifts', async () => {
+    await useStatistics();
+
+    const [, options] = useFetchMock.mock.calls[0] ?? [];
+    const fallback = (options as { default: () => StatisticsResponse }).default();
+    expect(fallback.lastShifts).toEqual({});
   });
 
   describe('hasError', () => {

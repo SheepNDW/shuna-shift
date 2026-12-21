@@ -3,7 +3,9 @@ import {
   CURRENT_SHEET_TITLE,
   FILTER_AGENT,
   FUTURE_OFFSETS,
+  HISTORY_ONLY_AGENT,
   HISTORY_SHEET_TITLE,
+  REGULAR_AGENT,
   SCROLL_TARGET_OFFSET,
   TODAY_AGENTS,
   addDays,
@@ -13,7 +15,7 @@ import {
 } from '~~/test/e2e/fake-sheets/data';
 import { AGENTS } from '~~/shared/constant';
 import { parseSheetTitles, parseSheetsResponse, resolveSheetTitle } from '../sheets';
-import { calculateAgentStatistics, filterRecentMonths } from '../statistics';
+import { calculateAgentStatistics, filterRecentMonths, findLastShifts } from '../statistics';
 import { transformSheetDataToSchedules } from '../transformer';
 
 /**
@@ -102,6 +104,67 @@ describe('假 Sheets 資料：歷史班表', () => {
 
     const expected = Array.from({ length: isos.length }, (_, index) => addDays(isos[0]!, index));
     expect(isos).toEqual(expected);
+  });
+});
+
+/**
+ * e2e 的個人頁測試直接寫死「這位探員的上一次出勤是幾天前」。那個數字是從 `rosterFor`
+ * 的輪班規則推出來的，規則一改就會對不上 —— 這裡拿正式的 `findLastShifts` 對一次。
+ */
+describe('假 Sheets 資料：個人頁測試用的探員', () => {
+  const current = schedulesOf(CURRENT_SHEET_TITLE);
+  const history = schedulesOf(HISTORY_SHEET_TITLE);
+  const lastShifts = findLastShifts([...history, ...current], TODAY);
+
+  const worksOn = (schedules: typeof current, name: string): string[] =>
+    schedules
+      .filter((schedule) =>
+        [...schedule.day, ...schedule.night].some((agent) => agent.name === name),
+      )
+      .map((schedule) => schedule.date.iso);
+
+  it('兩位探員的 id 與名字要對得上 AGENTS', () => {
+    expect(AGENTS.get(REGULAR_AGENT.name)?.id).toBe(REGULAR_AGENT.id);
+    expect(AGENTS.get(HISTORY_ONLY_AGENT.name)?.id).toBe(HISTORY_ONLY_AGENT.id);
+  });
+
+  it('一般探員今天有班，上一次出勤是 lastShiftOffset 那一天', () => {
+    expect(worksOn(current, REGULAR_AGENT.name)).toContain(TODAY);
+    expect(lastShifts[REGULAR_AGENT.id]?.date.iso).toBe(
+      addDays(TODAY, REGULAR_AGENT.lastShiftOffset),
+    );
+  });
+
+  it('只在歷史班表出現的探員：當期班表沒有他，上一次出勤是 lastShiftOffset 那一天', () => {
+    expect(worksOn(current, HISTORY_ONLY_AGENT.name)).toEqual([]);
+    expect(worksOn(history, HISTORY_ONLY_AGENT.name)).toEqual([
+      addDays(TODAY, HISTORY_ONLY_AGENT.lastShiftOffset),
+    ]);
+    expect(lastShifts[HISTORY_ONLY_AGENT.id]?.date.iso).toBe(
+      addDays(TODAY, HISTORY_ONLY_AGENT.lastShiftOffset),
+    );
+  });
+
+  // 卒業探員的個人頁不顯示上一次出勤。少了這條，那位探員卒業時只有 e2e 會紅，
+  // 而且症狀是「找不到上次出勤那一列」，看不出原因
+  it('只在歷史班表出現的探員要還沒畢業', () => {
+    expect(AGENTS.get(HISTORY_ONLY_AGENT.name)?.isGraduated ?? false).toBe(false);
+  });
+
+  /**
+   * e2e 靠這位探員擋「上一次出勤被限縮在近三個月」：統計 API 把統計窗內的班表
+   * （而不是全部班表）交給 `findLastShifts` 時，只有落在窗外的那一天才會查不到。
+   */
+  it('只在歷史班表出現的探員，上一次出勤要落在近三個月的統計窗之外', () => {
+    /** 三個月的統計窗最長是 92 天（例如 5/31 → 8/31） */
+    const LONGEST_WINDOW_DAYS = 92;
+    const recentIsos = filterRecentMonths([...history, ...current], 3, TODAY).map(
+      (schedule) => schedule.date.iso,
+    );
+
+    // 不管今天是哪一天都要成立，所以連天數本身也驗
+    expect(-HISTORY_ONLY_AGENT.lastShiftOffset).toBeGreaterThan(LONGEST_WINDOW_DAYS);
+    expect(recentIsos).not.toContain(addDays(TODAY, HISTORY_ONLY_AGENT.lastShiftOffset));
   });
 });
 

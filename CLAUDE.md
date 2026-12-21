@@ -51,15 +51,16 @@ NUXT_SHEETS_API_BASE=   # 只給 e2e 用，正式環境不要設。Sheets API �
 Google Sheets API
     ↓
 server/api/sheet.get.ts         → 取得當期班表（每日班表!A5:C45）
-server/api/statistics.get.ts    → 取得歷史 + 當期班表後計算統計
+server/api/statistics.get.ts    → 取得歷史 + 當期班表後計算統計與各探員的上一次出勤
     ↓
 server/utils/transformer.ts     → 將 Sheets 原始 rowData 轉為 ShiftSchedule[]
 server/utils/parser.ts          → 解析日期序號、顏色、探員名稱及文字格式
-server/utils/statistics.ts      → 篩選近 3 個月、計算各探員日/夜班次數
+server/utils/statistics.ts      → 篩選近 3 個月、計算各探員日/夜班次數；另找出各探員的上一次出勤（不限 3 個月）
     ↓
 app/composables/useSchedules.ts  → 全站共用的班表資料，計算今日班表
-app/composables/useStatistics.ts → 全站共用的出勤統計（帶 2 小時 TTL 快取）
+app/composables/useStatistics.ts → 全站共用的出勤統計與上一次出勤（帶 2 小時 TTL 快取）
 app/composables/useAgent.ts      → 過濾特定探員的排班
+app/utils/agent-schedule.ts      → 探員頁把排班整理成「上一次出勤 + 今天之後」
     ↓
 app/pages/                      → 頁面消費資料
 ```
