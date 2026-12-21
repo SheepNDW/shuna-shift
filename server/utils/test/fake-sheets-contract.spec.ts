@@ -144,6 +144,28 @@ describe('假 Sheets 資料：個人頁測試用的探員', () => {
       addDays(TODAY, HISTORY_ONLY_AGENT.lastShiftOffset),
     );
   });
+
+  // 卒業探員的個人頁不顯示上一次出勤。少了這條，那位探員卒業時只有 e2e 會紅，
+  // 而且症狀是「找不到上次出勤那一列」，看不出原因
+  it('只在歷史班表出現的探員要還沒畢業', () => {
+    expect(AGENTS.get(HISTORY_ONLY_AGENT.name)?.isGraduated ?? false).toBe(false);
+  });
+
+  /**
+   * e2e 靠這位探員擋「上一次出勤被限縮在近三個月」：統計 API 把統計窗內的班表
+   * （而不是全部班表）交給 `findLastShifts` 時，只有落在窗外的那一天才會查不到。
+   */
+  it('只在歷史班表出現的探員，上一次出勤要落在近三個月的統計窗之外', () => {
+    /** 三個月的統計窗最長是 92 天（例如 5/31 → 8/31） */
+    const LONGEST_WINDOW_DAYS = 92;
+    const recentIsos = filterRecentMonths([...history, ...current], 3, TODAY).map(
+      (schedule) => schedule.date.iso,
+    );
+
+    // 不管今天是哪一天都要成立，所以連天數本身也驗
+    expect(-HISTORY_ONLY_AGENT.lastShiftOffset).toBeGreaterThan(LONGEST_WINDOW_DAYS);
+    expect(recentIsos).not.toContain(addDays(TODAY, HISTORY_ONLY_AGENT.lastShiftOffset));
+  });
 });
 
 describe('假 Sheets 資料：其他', () => {

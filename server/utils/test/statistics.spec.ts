@@ -564,6 +564,20 @@ describe('findLastShifts', () => {
     expect(findLastShifts(schedules, TODAY_ISO).rin?.date.iso).toBe('2026-07-20');
   });
 
+  // 歷史與當期重疊時同一天會出現兩次。呼叫端把當期接在歷史後面；探員頁遇到同一天
+  // 也是讓當期蓋過歷史（見 buildAgentScheduleView），兩邊用同一條規則
+  it('同一天出現兩次時，以排在後面的那筆為準', () => {
+    const schedules = [
+      scheduleAt('2026-07-20', named('泠泠')), // 歷史：只有早班
+      scheduleAt('2026-07-20', named('泠泠'), named('泠泠')), // 當期：早晚都有
+    ];
+
+    const result = findLastShifts(schedules, TODAY_ISO);
+
+    expect(result.rin?.dayShifts).toEqual(named('泠泠'));
+    expect(result.rin?.nightShifts).toEqual(named('泠泠'));
+  });
+
   it('代班算在當班者身上，不算在被代的人身上', () => {
     const schedules = [
       scheduleAt('2026-07-10', named('泠泠')),

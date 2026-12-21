@@ -119,6 +119,7 @@ test('探員頁的近期排班最前面是上一次出勤，接著才是今天',
   await expect(rows.nth(1)).toHaveAttribute('data-today', 'true');
 });
 
+// 這位探員的上一次出勤刻意排在近三個月的統計窗之外：統計 API 若只在統計窗內找，這條會紅
 test('近期沒有班的探員，個人頁仍顯示歷史班表裡的上一次出勤', async ({ page, goto }) => {
   await goto(`/agents/${HISTORY_ONLY_AGENT.id}`, { waitUntil: 'hydration' });
   const rows = page.getByTestId('agent-schedule-row');

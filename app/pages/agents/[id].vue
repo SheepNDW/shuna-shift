@@ -35,13 +35,18 @@ const {
 //
 // 上一次出勤查不到時（統計失敗、還在載、或真的沒出勤過）就只是少那一列，不另外給
 // 錯誤狀態：它是補充資訊，少了它，下面列出的近期排班仍然是對的。
-const scheduleView = computed(() =>
-  buildAgentScheduleView(
+const scheduleView = computed(() => {
+  const view = buildAgentScheduleView(
     agentSchedules.value,
     lastShifts.value[agentId.value] ?? null,
     getTodayIso()
-  )
-);
+  );
+
+  // 卒業探員不顯示上一次出勤。在這裡擋、而不是在統計 API 濾掉卒業探員：上一次出勤
+  // 還有第二個來源（當期班表沒清掉的過去日子），只擋 server 那一側的話，剛卒業的人
+  // 會從那條路漏出來。
+  return agentInfo.value?.isGraduated ? { ...view, lastShift: null } : view;
+});
 
 // 失敗或還在 pending 時回傳 null,AgentProfile 會渲染「—」骨架;
 // 避免把「fetch 失敗 / timeout / invalid payload」偽裝成「真的零班」。

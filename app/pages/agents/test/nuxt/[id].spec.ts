@@ -3,7 +3,7 @@ import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime';
 import type { VueWrapper } from '@vue/test-utils';
 import AgentDetailPage from '~/pages/agents/[id].vue';
 import { AGENTS } from '~~/shared/constant';
-import type { AgentScheduleItem } from '~~/shared/types';
+import type { Agent, AgentScheduleItem } from '~~/shared/types';
 import { isoToDateLabel } from '~~/shared/utils/date';
 
 /**
@@ -19,7 +19,16 @@ mockNuxtImport('useRoute', () => useRouteMock);
 mockNuxtImport('useAgent', () => useAgentMock);
 mockNuxtImport('useStatistics', () => useStatisticsMock);
 
-const rin = AGENTS.get('泠泠');
+function agentNamed(name: string): Agent {
+  const agent = AGENTS.get(name);
+  if (!agent) throw new Error(`AGENTS 裡沒有「${name}」，這支測試的前提不成立`);
+  return agent;
+}
+
+/** 現役探員，大部分案例用她 */
+const rin = agentNamed('泠泠');
+/** 已卒業的探員 */
+const graduated = agentNamed('明里');
 
 /** 測試裡的「今天」。這頁會把班次分成今天以前／以後，所以時間要固定 */
 const TODAY = '2024-10-30';
@@ -31,6 +40,8 @@ const itemAt = (iso: string): AgentScheduleItem => ({
 });
 
 interface PageStub {
+  /** 這一頁是哪位探員 */
+  agent?: Agent;
   /** 當期班表裡這位探員的班 */
   schedules?: AgentScheduleItem[];
   /** 統計 API 給的上一次出勤 */
@@ -38,16 +49,21 @@ interface PageStub {
   hasError?: boolean;
 }
 
-function stubPage({ schedules = [], lastShift = null, hasError = false }: PageStub = {}) {
-  useRouteMock.mockReturnValue({ params: { id: 'rin' }, query: {} });
+function stubPage({
+  agent = rin,
+  schedules = [],
+  lastShift = null,
+  hasError = false,
+}: PageStub = {}) {
+  useRouteMock.mockReturnValue({ params: { id: agent.id }, query: {} });
   useAgentMock.mockResolvedValue({
-    agentInfo: ref(rin),
+    agentInfo: ref(agent),
     agentSchedules: ref(schedules),
     hasError: ref(hasError),
   });
   useStatisticsMock.mockResolvedValue({
     statistics: ref([]),
-    lastShifts: ref(lastShift ? { rin: lastShift } : {}),
+    lastShifts: ref(lastShift ? { [agent.id]: lastShift } : {}),
     dateRange: ref({ from: '', to: '' }),
     hasError: ref(false),
     isPending: ref(false),
@@ -75,7 +91,7 @@ describe('/agents/[id]', () => {
    */
   it('AGENT FILE 編號取自 Agent.fileNo 並補零到三位', async () => {
     // 前提：這條驗的是「1 → 001」這段轉換，資料本身變了要先改這裡
-    expect(rin?.fileNo).toBe(1);
+    expect(rin.fileNo).toBe(1);
 
     const wrapper = await mountSuspended(AgentDetailPage);
 
@@ -183,6 +199,44 @@ describe('/agents/[id]', () => {
 
       expect(wrapper.find('[data-testid="agent-schedule-error"]').exists()).toBe(true);
       expect(wrapper.find('[data-testid="agent-schedule-row"]').exists()).toBe(false);
+    });
+
+    describe('卒業探員不顯示上一次出勤', () => {
+      it('統計有給上一次出勤也不畫，只剩「近期無排班」', async () => {
+        // 前提：這位探員的卒業標記還在，否則下面驗的就只是一般探員
+        expect(graduated.isGraduated).toBe(true);
+        stubPage({ agent: graduated, lastShift: itemAt('2024-10-20') });
+
+        const wrapper = await mountSuspended(AgentDetailPage);
+
+        expect(wrapper.find('[data-last="true"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="agent-schedule-empty"]').exists()).toBe(true);
+        expect(wrapper.text()).toContain('近期無排班');
+      });
+
+      // 上一次出勤有第二個來源：當期班表還沒清掉的過去日子。只在統計 API 那一側
+      // 擋卒業探員的話，剛卒業的人會從這條路漏出來 —— 所以是在頁面擋
+      it('剛卒業、當期班表還留著過去的列時也不畫', async () => {
+        stubPage({ agent: graduated, schedules: [itemAt('2024-10-29')] });
+
+        const wrapper = await mountSuspended(AgentDetailPage);
+
+        expect(rowsOf(wrapper)).toEqual([]);
+        expect(wrapper.find('[data-testid="agent-schedule-empty"]').exists()).toBe(true);
+      });
+
+      // 拿掉的只有上一次出勤；班表上真的還排著的班不能跟著不見
+      it('今天之後的班照常列出', async () => {
+        stubPage({
+          agent: graduated,
+          schedules: [itemAt('2024-10-30')],
+          lastShift: itemAt('2024-10-20'),
+        });
+
+        const wrapper = await mountSuspended(AgentDetailPage);
+
+        expect(rowsOf(wrapper)).toEqual([{ date: '10月30日', isLast: 'false' }]);
+      });
     });
   });
 });

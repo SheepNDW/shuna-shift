@@ -40,9 +40,8 @@ export async function useStatistics() {
   /**
    * 各探員的上一次出勤，以探員 id 為鍵（不受近三個月視窗限制）。
    *
-   * 這一欄是後來才加的。拿到沒有它的回應時退回空物件 —— 探員頁會直接拿探員 id
-   * 查這個物件，undefined 會讓整頁炸掉，而少了它本來只該少一列。實際踩過的是 dev
-   * 的 HMR 沿用改版前抓到的 payload。
+   * 舊版回應可能沒有這一欄，這時退回空物件：探員頁直接拿探員 id 查這個物件，
+   * undefined 會讓整頁炸掉，而少了它本來只該少一列。
    */
   const lastShifts = computed<StatisticsResponse['lastShifts']>(
     () => data.value.lastShifts ?? {}

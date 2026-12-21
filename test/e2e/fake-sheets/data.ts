@@ -58,9 +58,15 @@ export const REGULAR_AGENT = { id: 'keiko', name: '景子', lastShiftOffset: -2 
 
 /**
  * 只在歷史班表出現過一次的探員：近期沒有班，個人頁的上一次出勤只能從歷史班表來。
- * `lastShiftOffset` 要比 `FIRST_CURRENT_OFFSET` 更早，才不會落進當期班表。
+ *
+ * 選人與天數都有條件，`fake-sheets-contract.spec.ts` 逐條驗：
+ * - 要是現役探員。卒業探員的個人頁不顯示上一次出勤。
+ * - `lastShiftOffset` 要比 `FIRST_CURRENT_OFFSET` 更早，才不會落進當期班表；
+ *   但不能早於 `FIRST_HISTORY_OFFSET`，否則歷史班表裡沒有那一天。
+ * - 也要早於近三個月的統計窗（三個月最多 92 天）。統計 API 若把上一次出勤也限縮
+ *   在統計窗內，這位探員就查不到，e2e 才擋得住。
  */
-export const HISTORY_ONLY_AGENT = { id: 'akari', name: '明里', lastShiftOffset: -10 } as const;
+export const HISTORY_ONLY_AGENT = { id: 'rio', name: '莉央', lastShiftOffset: -95 } as const;
 
 const mod = (value: number, divisor: number): number => ((value % divisor) + divisor) % divisor;
 

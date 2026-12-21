@@ -189,7 +189,11 @@ export function calculateAgentStatistics(schedules: ShiftSchedule[]): AgentStati
  * 資料的人。
  *
  * 不假設輸入照日期排序：呼叫端把歷史與當期兩張表直接接在一起，兩張表可能重疊，
- * 列也可能被貼錯位置。逐筆比 ISO 取最大值，順序就不影響結果。
+ * 列也可能被貼錯位置。逐筆比 ISO 取最大值，順序就不影響「是哪一天」。
+ *
+ * 順序只在同一天出現兩次時有差：以排在後面的那筆為準。呼叫端把當期接在歷史後面，
+ * 所以是當期蓋過歷史 —— 與探員頁的 `buildAgentScheduleView` 同一條規則，同一天
+ * 不管由哪一邊決定，畫出來的班次都一樣。
  *
  * @param schedules - 班表資料（歷史 + 當期）
  * @param beforeIso - 界線（不含）。傳台北的今天，今天與之後的班就不會被算成「上一次」
@@ -219,7 +223,8 @@ export function findLastShifts(
 
     for (const agentId of agentIds) {
       const known = latestByAgent.get(agentId);
-      if (known && known.date.iso >= schedule.date.iso) continue;
+      // 同一天再出現時讓後面的蓋過去（見上面的註解），所以這裡只跳過「更早」的
+      if (known && known.date.iso > schedule.date.iso) continue;
 
       const shifts = pickAgentShifts(schedule, agentId);
       const worked = shifts && keepWorkedShifts(shifts);

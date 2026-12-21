@@ -36,6 +36,15 @@ describe('resolveAgentId', () => {
     expect(resolveAgentId('小楓(泠泠)')).toBe('mepuru');
   });
 
+  it('名稱別名也認得', () => {
+    expect(resolveAgentId('いろは')).toBe('iroha');
+  });
+
+  it('英文名字不分大小寫', () => {
+    expect(resolveAgentId('luna')).toBe('luna');
+    expect(resolveAgentId('LUNA')).toBe('luna');
+  });
+
   it('認不出來的名字回傳 null', () => {
     expect(resolveAgentId('不存在的人')).toBeNull();
   });
